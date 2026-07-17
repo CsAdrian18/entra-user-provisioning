@@ -1,0 +1,11 @@
+# Run logs — generated output, never commit real ones
+provisioning-log.csv
+*.log
+
+# Any real data — only the sample CSV should ever be committed
+newhires-*.csv
+!sample-newhires.csv
+
+# PowerShell / editor cruft
+.vscode/
+*.tmp
