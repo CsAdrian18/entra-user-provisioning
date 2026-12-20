@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate-powershell:
+    name: PowerShell AST & CSV Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse New-EntraUsers.ps1 & validate sample-newhires.csv
+        shell: pwsh
+        run: |
+          $errors = $null
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+            "$PWD/New-EntraUsers.ps1", [ref]$null, [ref]$errors
+          )
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.ToString() }
+            exit 1
+          }
+          if (-not $ast.ParamBlock) {
+            Write-Error "Missing ParamBlock in New-EntraUsers.ps1"
+            exit 1
+          }
+          $rows = Import-Csv "$PWD/sample-newhires.csv"
+          if ($rows.Count -lt 1) {
+            Write-Error "sample-newhires.csv is empty"
+            exit 1
+          }
+          Write-Host "AST parse succeeded (0 errors) and sample-newhires.csv loaded ($($rows.Count) sample rows)."

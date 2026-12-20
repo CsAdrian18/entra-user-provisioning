@@ -1,81 +1,85 @@
 # Entra ID Bulk User Provisioning
 
-Automates the **Joiner** stage of the Joiner–Mover–Leaver (JML) identity lifecycle.
-Given a CSV of new hires, this PowerShell script creates each account in
-Microsoft Entra ID via the Microsoft Graph SDK, assigns a usage location and
-license, adds the user to the right security/distribution groups based on their
-department, and writes an auditable log of every action.
+[![CI](https://github.com/CsAdrian18/entra-user-provisioning/actions/workflows/ci.yml/badge.svg)](https://github.com/CsAdrian18/entra-user-provisioning/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-334155.svg)](./LICENSE)
 
-Built to replace the repetitive, error-prone manual steps that identity and
-access teams perform every onboarding cycle.
+PowerShell + Microsoft Graph SDK script that automates the **Joiner** stage of the Joiner–Mover–Leaver (JML) identity lifecycle from a CSV of new hires — with idempotent duplicate checks, `-WhatIf` dry-run support, department-to-group mapping, and CSV audit logging.
 
----
+Companion to [entra-user-offboarding](https://github.com/CsAdrian18/entra-user-offboarding), which handles the **Leaver** side.
 
-## Why this exists
-
-In a mid-to-large environment, onboarding a batch of new hires by hand means
-repeating the same clicks — create the account, set usage location, assign a
-license, add group memberships — for every person, every time. It's slow and
-mistakes (a missed group, a wrong license) turn into access tickets later.
-
-This script turns that into a single, repeatable, logged operation:
-
-```
-CSV of new hires  ──►  Create user  ──►  Assign license  ──►  Add to groups  ──►  Audit log
-```
+> [!IMPORTANT]
+> **Sandbox / Test Tenant Only:** This repository ships strictly with synthetic Contoso sample data (`sample-newhires.csv`). Test against a personal Microsoft 365 / Entra ID sandbox tenant and always validate with `-WhatIf` before any live execution.
 
 ---
 
-## What it does
+## Dry-Run Output (`-WhatIf` on Synthetic Contoso CSV)
+
+<p align="center">
+  <img src="./docs/screenshots/whatif-dry-run.svg" alt="New-EntraUsers.ps1 -WhatIf dry-run output and provisioning audit log preview" width="100%" />
+</p>
+
+---
+
+## Why I Built It
+
+In mid-to-large directories, onboarding a batch of new hires manually means repeating the same sequence of clicks — create the account, set `UsageLocation` so licensing doesn't fail, apply the license SKU, and add department security/distribution groups — for every person, every onboarding cycle. Manual clicks are slow, and one missed group or license turns into day-one access tickets.
+
+`New-EntraUsers.ps1` turns that workflow into a single, repeatable, logged operation.
+
+---
+
+## How It Works
+
+```mermaid
+flowchart LR
+    CSV["sample-newhires.csv\n(Name, Dept, Title, Location)"] --> CHECK{"UPN exists in\nEntra ID?"}
+    CHECK -->|"Yes"| SKIP["Log [SKIPPED]\n(Idempotent — no duplicate)"]
+    CHECK -->|"No"| CREATE["Create Entra User\n(Force password reset on 1st sign-in)"]
+    CREATE --> LIC["Set UsageLocation &\nAssign License SKU"]
+    LIC --> GRP["Map Department ->\nSecurity & M365 Groups"]
+    GRP --> LOG["Append timestamped row\nto provisioning-log.csv"]
+    SKIP --> LOG
+```
 
 | Step | Detail |
-|------|--------|
-| **Create user** | Builds a predictable UPN (`first.last@domain`), sets display name, department, job title, usage location, and a force-change temporary password. |
-| **Skip duplicates** | Checks for an existing UPN first, so re-running the same CSV won't create duplicate accounts. |
-| **Assign license** | Resolves the tenant's license SKU once and assigns it (e.g. Office 365 E3). |
-| **Group membership** | Maps each department to its correct security/distribution groups (VPN, SSO apps, SharePoint sites, etc.) and adds the user to each. |
-| **Audit log** | Every action — success, skip, or error — is written to a timestamped CSV for review. |
-| **Dry run** | Full `-WhatIf` support to preview exactly what would happen before touching the tenant. |
+| :--- | :--- |
+| **Idempotent UPN check** | Queries existing UPN first so re-running the same CSV safely skips already-created accounts. |
+| **Create user** | Builds predictable `first.last@domain` UPN, sets display name, department, job title, `UsageLocation`, and a random temporary password with `ForceChangePasswordNextSignIn = $true`. |
+| **Assign license** | Resolves the tenant's subscribed SKU once (e.g., `ENTERPRISEPACK`) and assigns it cleanly. |
+| **Department group mapping** | Maps each department (`$DepartmentGroups`) to its baseline security and SSO groups. |
+| **Dry-run (`-WhatIf`)** | Uses PowerShell `SupportsShouldProcess` so operators can preview every Graph mutation before touching a directory. |
+| **CSV audit trail** | Writes every success, skip, dry-run, or error to a timestamped CSV (`provisioning-log.csv`, gitignored). |
 
 ---
 
-## Requirements
+## Tech & Requirements
 
-- PowerShell 7+
-- [Microsoft Graph PowerShell SDK](https://learn.microsoft.com/powershell/microsoftgraph/installation)
+- **PowerShell 7+** (`pwsh`)
+- **Microsoft Graph PowerShell SDK:**
   ```powershell
   Install-Module Microsoft.Graph -Scope CurrentUser
   ```
-- Delegated permissions granted on first sign-in:
-  `User.ReadWrite.All`, `Group.ReadWrite.All`, `Organization.Read.All`
+- **Least-Privilege Delegated Scopes:** `User.ReadWrite.All`, `Group.ReadWrite.All`, `Organization.Read.All`
 
 ---
 
-## Usage
+## Setup & Usage
 
-**Dry run (recommended first):**
 ```powershell
+git clone https://github.com/CsAdrian18/entra-user-provisioning.git
+cd entra-user-provisioning
+
+# 1. Always validate with a dry run first (-WhatIf)
 .\New-EntraUsers.ps1 -CsvPath .\sample-newhires.csv -WhatIf
-```
 
-**Live run:**
-```powershell
-.\New-EntraUsers.ps1 -CsvPath .\sample-newhires.csv
-```
-
-**Optional parameters:**
-```powershell
+# 2. Run against a personal test tenant with custom domain & SKU
 .\New-EntraUsers.ps1 -CsvPath .\sample-newhires.csv `
     -UpnDomain "contoso.com" `
     -LicenseSku "ENTERPRISEPACK" `
     -LogPath ".\provisioning-log.csv"
 ```
 
----
-
-## Input format
-
-`sample-newhires.csv`:
+### Input CSV Format (`sample-newhires.csv`)
 
 ```csv
 FirstName,LastName,Department,JobTitle,UsageLocation
@@ -83,42 +87,22 @@ Jordan,Rivera,Engineering,Software Engineer I,US
 Priya,Nair,Finance,Financial Analyst,US
 ```
 
-Department drives group assignment. The mapping lives in the `$DepartmentGroups`
-hashtable near the top of the script and is easy to extend.
-
 ---
 
-## Sample output
+## Project Status
 
-```
-[SUCCESS] CreateUser    jordan.rivera@contoso.com   Object ID 8f2c...
-[SUCCESS] AssignLicense jordan.rivera@contoso.com   ENTERPRISEPACK
-[SUCCESS] AddToGroups   jordan.rivera@contoso.com   All-Engineering
-[SUCCESS] AddToGroups   jordan.rivera@contoso.com   VPN-Users
-[SUCCESS] AddToGroups   jordan.rivera@contoso.com   GitHub-SSO
-[SKIPPED] CreateUser    priya.nair@contoso.com      User already exists
-```
+**Status:** **Working** — validated with PowerShell AST checks in CI and tested against synthetic Contoso CSV inputs.
 
----
+## What I Learned & Next Steps
 
-## Safety notes
-
-- Ships with **fake sample data only** (Contoso). Intended for a **test tenant**.
-- Never run against production without change control, approval, and a validated dry run.
-- Temporary passwords are randomly generated and force a reset at first sign-in.
-  A production deployment should integrate a secrets vault or self-service reset.
-
----
-
-## Roadmap
-
-- [ ] **Mover** — attribute/department change handler (group add/remove on transfer)
-- [ ] **Leaver** — offboarding: disable account, revoke sessions, strip group membership
-- [ ] Manager assignment and dynamic group support
-- [ ] Optional Teams/welcome email notification on successful provisioning
+- **What I learned:** Entra ID refuses license assignment (`Set-MgUserLicense`) unless `UsageLocation` (ISO 3166-1 alpha-2 country code like `US`) is populated on the user object first — baking `UsageLocation` directly into the CSV validation and user-creation payload eliminated the most common Graph provisioning failure. Wiring native `CmdletBinding(SupportsShouldProcess)` also made `-WhatIf` work consistently across user creation, licensing, and group membership calls.
+- **Next steps:**
+  - **Leaver stage:** Implemented in companion repo [entra-user-offboarding](https://github.com/CsAdrian18/entra-user-offboarding).
+  - **Mover stage:** Add department-transfer diffing (remove prior department baseline groups, add new department groups).
+  - Handle UPN collisions (e.g., two `Jordan Rivera` hires) with automatic middle-initial or numeric suffix fallback and manager (`Set-MgUserManagerByRef`) assignment.
 
 ---
 
 ## License
 
-MIT
+Released under the [MIT License](./LICENSE).
